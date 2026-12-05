@@ -460,6 +460,7 @@
     weeks = Object.values(all).filter((w) => w && !w.deleted && w.start)
       .sort((a, b) => a.start.localeCompare(b.start) || (a.num || 0) - (b.num || 0));
     if (!curId || !weeks.find((w) => w.id === curId)) curId = latest() ? latest().id : null;
+    primeCarry();
   }
   const latest = () => weeks[weeks.length - 1];
   const cur = () => weeks.find((w) => w.id === curId);
@@ -477,7 +478,41 @@
   function saveLocal() { clearTimeout(saveTimer); saveTimer = setTimeout(writeLocal, 250); }
   window.addEventListener("pagehide", () => { if (saveTimer) writeLocal(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden && saveTimer) writeLocal(); });
+  // ---------- weights follow the exercise, not the session ----------
+  // The latest numbers you've ticked for an exercise (at a given gym) are copied to every
+  // not-yet-done copy of that exercise this week, and carried into the next week.
+  const recKey = (k, gym) => k + "|" + (gym || "");
+  function weekRecords(w) {
+    const recs = new Map();
+    w.sessions.forEach((x, si) => {
+      if (!x.day || x.missed) return;
+      x.exercises.forEach((e) => {
+        const k = key(e.name); if (!k || !e.done) return;
+        const order = DAYS.indexOf(x.day) * 1e14 + (e.doneSeq || 0), rk = recKey(k, x.gym), cur = recs.get(rk);
+        if (!cur || order >= cur.order) recs.set(rk, { order, k, si, gym: x.gym || "", sets: e.sets, json: JSON.stringify(e.sets) });
+      });
+    });
+    return recs;
+  }
+  function applyRecord(w, rec) {
+    w.sessions.forEach((x, si) => x.exercises.forEach((e) => {
+      // the same name twice in one session is usually two variations, so leave those alone
+      if (si === rec.si || e.done || key(e.name) !== rec.k) return;
+      if (!rec.gym || !x.gym || x.gym === rec.gym) { e.sets = clone(rec.sets); if (x.gym) { e.byGym = e.byGym || {}; e.byGym[x.gym] = clone(rec.sets); } }
+      else { e.byGym = e.byGym || {}; e.byGym[rec.gym] = clone(rec.sets); } // other gym: ready for when you switch
+    }));
+  }
+  let carrySeen = { id: null, recs: new Map() };
+  function primeCarry() { const w = latest(); carrySeen = { id: w ? w.id : null, recs: w ? weekRecords(w) : new Map() }; }
+  function carryAcross(w) {
+    if (!w || w !== latest()) return;
+    const recs = weekRecords(w);
+    if (carrySeen.id === w.id) for (const [rk, rec] of recs) { const was = carrySeen.recs.get(rk); if (!was || was.json !== rec.json) applyRecord(w, rec); }
+    carrySeen = { id: w.id, recs };
+  }
+
   function touch(week) {
+    carryAcross(week);
     week.updatedAt = Date.now();
     overrides[week.id] = week;
     saveLocal();
@@ -916,7 +951,7 @@
 
   // ---------- backup ----------
   const APP_VERSION = "3";
-  const BUILD = "2026-11-18.4"; // bump on every push so open apps can tell a new version exists
+  const BUILD = "2026-12-05.1"; // bump on every push so open apps can tell a new version exists
   const EXP_KEY = "gymtracker.lastExport";
   function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
   function exportBackup() {
@@ -1514,6 +1549,7 @@
       sessions: last ? clone(last.sessions).map((s) => ({ ...s, day: "", missed: false, note: "",
         exercises: s.exercises.map((e) => ({ ...e, done: false, note: "", doneSeq: undefined, byGym: s.gym ? { ...(e.byGym || {}), [s.gym]: clone(e.sets) } : e.byGym })) })) : [],
     };
+    if (last) for (const rec of weekRecords(last).values()) applyRecord(w, rec);
     touch(w); rebuild(); go("week", { week: w.id });
   }
 
