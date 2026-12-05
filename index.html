@@ -456,12 +456,29 @@
   }
   // Exercises that turned out to be the same thing under two names: old name's key -> name to keep.
   // Runs on every load (and after an import), so history and future weeks use one name.
-  const MERGE = { peccable: "Cable fly", dumbbellbench: "Dumbbell press" };
+  const MERGE = {
+    peccable: "Cable fly", chestflycable: "Cable fly", dumbbellbench: "Dumbbell press",
+    closegrippulldown: "Close grip lat pulldown", isolatedpulldown: "Iso lat pulldown",
+    ezbarcurl: "EZ curl", preacher: "Preacher curl", rehabshoulder: "Shoulder rehab",
+    overheadtriextension: "Tri overhead", tricepoverheadextension: "Tri overhead",
+    hamstringcurlmachine: "Hamstring curl", hamstringcurlmachin: "Hamstring curl", legcurl: "Hamstring curl",
+    bulgarian: "Bulgarian split squat", forearm: "Forearm curl", ohp: "Overhead press",
+    tripulldown: "Rope pulldown", pushdown: "Rope pulldown", reardelt: "Rear delt cable",
+  };
+  const MERGE_EXACT = { "cable row (one arm)": "Single arm cable row" }; // where the bracket is the exercise itself
+  function mergedName(name) {
+    const exact = MERGE_EXACT[String(name).trim().toLowerCase()];
+    if (exact) return exact;
+    const to = MERGE[key(name)];
+    if (!to) return name;
+    const note = String(name).match(/\s*(\([^)]*\))\s*$/); // keep a sub note like "(subbed for dips)"
+    return note && !/^\(s\)$/i.test(note[1]) ? `${to} ${note[1]}` : to; // "(s)" is just a plural
+  }
   function mergeDupes() {
     let any = false;
     for (const w of weeks) {
       let changed = false;
-      w.sessions.forEach((x) => x.exercises.forEach((e) => { const to = MERGE[key(e.name)]; if (to && e.name !== to) { e.name = to; changed = true; } }));
+      w.sessions.forEach((x) => x.exercises.forEach((e) => { const to = mergedName(e.name); if (to !== e.name) { e.name = to; changed = true; } }));
       if (changed) { overrides[w.id] = w; any = true; }
     }
     if (any) saveLocal();
@@ -564,7 +581,7 @@
   let libWriting = false, libAgain = false;
   function loadCustom() {
     try { customLib = JSON.parse(localStorage.getItem(LIB_KEY) || "[]"); } catch { customLib = []; }
-    customLib = customLib.filter((x) => !MERGE[key(typeof x === "string" ? x : x && x.name)]);
+    customLib = customLib.filter((x) => { const n = typeof x === "string" ? x : x && x.name; return mergedName(n) === n; });
   }
   async function saveCustom() {
     try { localStorage.setItem(LIB_KEY, JSON.stringify(customLib)); } catch {}
@@ -640,10 +657,10 @@
     "Back": ["Back extension", "Bent over row", "Cable row", "Close grip lat pulldown", "Close grip pull up", "Iso lat pulldown", "Lat pulldown", "Pullup", "Seated row", "Single arm cable row", "Single arm pulldown", "T bar row", "Wide grip pull down"],
     "Shoulders": ["Cable lat raise", "DB shoulder press", "Dumbbell lat raise", "Face pull", "Overhead press", "Rear delt cable", "Rear delt fly", "Seated OHP", "Shoulder rehab"],
     "Biceps": ["Barbell curl", "Cable bar curl", "Dumbbell curl", "EZ curl", "Hammer curl", "Incline curl", "Preacher curl", "Rope curl", "Thick bar curl"],
-    "Triceps": ["One arm rope pulldown", "Push down", "Rope pulldown", "Skull crusher", "Tri overhead", "Tri pulldown", "Tricep dips"],
+    "Triceps": ["One arm rope pulldown", "Rope pulldown", "Skull crusher", "Tri overhead", "Tricep dips"],
     "Forearms": ["Cable wrist curl", "Forearm curl", "Wrist curl"],
     "Legs": ["Bulgarian split squat", "Hack squat", "Hor leg press", "Leg extension", "Leg press", "Seated leg press", "Smith squat", "Squat"],
-    "Hamstrings & glutes": ["Hamstring curl", "Leg curl", "RDL"],
+    "Hamstrings & glutes": ["Hamstring curl", "RDL"],
     "Calves": ["Calf raise", "Seated calf raise", "Standing calf raise"],
     "Core": ["Ab crunch", "Cable crunch", "Decline situp", "Decline situp twist", "Leg raise", "Russian twists"],
   };
@@ -967,7 +984,7 @@
 
   // ---------- backup ----------
   const APP_VERSION = "3";
-  const BUILD = "2026-12-05.3"; // bump on every push so open apps can tell a new version exists
+  const BUILD = "2026-12-05.4"; // bump on every push so open apps can tell a new version exists
   const EXP_KEY = "gymtracker.lastExport";
   function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
   function exportBackup() {
