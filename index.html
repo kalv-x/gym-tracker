@@ -454,12 +454,25 @@
       })),
     };
   }
+  // Exercises that turned out to be the same thing under two names: old name's key -> name to keep.
+  // Runs on every load (and after an import), so history and future weeks use one name.
+  const MERGE = { peccable: "Cable fly", dumbbellbench: "Dumbbell press" };
+  function mergeDupes() {
+    let any = false;
+    for (const w of weeks) {
+      let changed = false;
+      w.sessions.forEach((x) => x.exercises.forEach((e) => { const to = MERGE[key(e.name)]; if (to && e.name !== to) { e.name = to; changed = true; } }));
+      if (changed) { overrides[w.id] = w; any = true; }
+    }
+    if (any) saveLocal();
+  }
   function rebuild() {
     const all = { ...archive };
     for (const [id, w] of Object.entries(overrides)) all[id] = w;
     weeks = Object.values(all).filter((w) => w && !w.deleted && w.start)
       .sort((a, b) => a.start.localeCompare(b.start) || (a.num || 0) - (b.num || 0));
     if (!curId || !weeks.find((w) => w.id === curId)) curId = latest() ? latest().id : null;
+    mergeDupes();
     primeCarry();
   }
   const latest = () => weeks[weeks.length - 1];
@@ -549,7 +562,10 @@
 
   const LIB_KEY = "gymtracker.customlib.v1";
   let libWriting = false, libAgain = false;
-  function loadCustom() { try { customLib = JSON.parse(localStorage.getItem(LIB_KEY) || "[]"); } catch { customLib = []; } }
+  function loadCustom() {
+    try { customLib = JSON.parse(localStorage.getItem(LIB_KEY) || "[]"); } catch { customLib = []; }
+    customLib = customLib.filter((x) => !MERGE[key(typeof x === "string" ? x : x && x.name)]);
+  }
   async function saveCustom() {
     try { localStorage.setItem(LIB_KEY, JSON.stringify(customLib)); } catch {}
     if (!db) return;
@@ -620,7 +636,7 @@
   // ---------- exercise library ----------
   const GROUPS = ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Forearms", "Legs", "Hamstrings & glutes", "Calves", "Core", "Other"];
   const CURATED = {
-    "Chest": ["Cable fly", "Chest fly", "Dips", "Dumbbell bench", "Dumbbell press", "Flat bench", "Incline bench", "Incline dumbbell press", "Pec cable", "Pec deck"],
+    "Chest": ["Cable fly", "Chest fly", "Dips", "Dumbbell press", "Flat bench", "Incline bench", "Incline dumbbell press", "Pec deck"],
     "Back": ["Back extension", "Bent over row", "Cable row", "Close grip lat pulldown", "Close grip pull up", "Iso lat pulldown", "Lat pulldown", "Pullup", "Seated row", "Single arm cable row", "Single arm pulldown", "T bar row", "Wide grip pull down"],
     "Shoulders": ["Cable lat raise", "DB shoulder press", "Dumbbell lat raise", "Face pull", "Overhead press", "Rear delt cable", "Rear delt fly", "Seated OHP", "Shoulder rehab"],
     "Biceps": ["Barbell curl", "Cable bar curl", "Dumbbell curl", "EZ curl", "Hammer curl", "Incline curl", "Preacher curl", "Rope curl", "Thick bar curl"],
@@ -951,7 +967,7 @@
 
   // ---------- backup ----------
   const APP_VERSION = "3";
-  const BUILD = "2026-12-05.1"; // bump on every push so open apps can tell a new version exists
+  const BUILD = "2026-12-05.2"; // bump on every push so open apps can tell a new version exists
   const EXP_KEY = "gymtracker.lastExport";
   function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
   function exportBackup() {
