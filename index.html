@@ -509,36 +509,74 @@
   window.addEventListener("pagehide", () => { if (saveTimer) writeLocal(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden && saveTimer) writeLocal(); });
   // ---------- weights follow the exercise, not the session ----------
-  // The latest numbers you've ticked for an exercise (at a given gym) are copied to every
-  // not-yet-done copy of that exercise this week, and carried into the next week.
-  const recKey = (k, gym) => k + "|" + (gym || "");
-  function weekRecords(w) {
-    const recs = new Map();
-    w.sessions.forEach((x, si) => {
-      if (!x.day || x.missed) return;
+  // Every not-yet-done copy of an exercise shows the numbers from the last time you ticked it:
+  // at the same gym if you've done it there, otherwise wherever you last did it.
+  // A name that appears twice in one session (e.g. two calf raise variations) is left alone.
+  function recTime(w, x, e) {
+    if (e.doneAt) return e.doneAt;
+    if (e.doneSeq > 1e12) return e.doneSeq; // older ticks stored the time here
+    return parseDate(w.start).getTime() + Math.max(0, DAYS.indexOf(x.day)) * 864e5 + Math.min(e.doneSeq || 0, 1e6);
+  }
+  function variantKeys(x) {
+    const seen = new Set(), dup = new Set();
+    x.exercises.forEach((e) => { const k = key(e.name); if (!k) return; (seen.has(k) ? dup : seen).add(k); });
+    return dup;
+  }
+  // k -> { any: rec, gyms: { gym: rec } }
+  function collectRecords(ws, into = new Map()) {
+    ws.forEach((w) => w.sessions.forEach((x) => {
+      if (x.missed) return;
+      const dup = variantKeys(x);
       x.exercises.forEach((e) => {
-        const k = key(e.name); if (!k || !e.done) return;
-        const order = DAYS.indexOf(x.day) * 1e14 + (e.doneSeq || 0), rk = recKey(k, x.gym), cur = recs.get(rk);
-        if (!cur || order >= cur.order) recs.set(rk, { order, k, si, gym: x.gym || "", sets: e.sets, json: JSON.stringify(e.sets) });
+        const k = key(e.name); if (!k || !e.done || dup.has(k)) return;
+        const r = { t: recTime(w, x, e), sets: e.sets, json: JSON.stringify(e.sets), gym: x.gym || "" };
+        let ent = into.get(k); if (!ent) into.set(k, (ent = { any: null, gyms: {} }));
+        if (!ent.any || r.t >= ent.any.t) ent.any = r;
+        if (x.gym && (!ent.gyms[x.gym] || r.t >= ent.gyms[x.gym].t)) ent.gyms[x.gym] = r;
+      });
+    }));
+    return into;
+  }
+  const copyRecords = (m) => new Map([...m].map(([k, v]) => [k, { any: v.any, gyms: { ...v.gyms } }]));
+  function syncWeek(w, recs, onlyKeys) {
+    let changed = false;
+    w.sessions.forEach((x) => {
+      const dup = variantKeys(x);
+      x.exercises.forEach((e) => {
+        const k = key(e.name), ent = k && recs.get(k);
+        if (!ent || e.done || dup.has(k) || (onlyKeys && !onlyKeys.has(k))) return;
+        const rec = (x.gym && ent.gyms[x.gym]) || ent.any;
+        if (rec && JSON.stringify(e.sets) !== rec.json) { e.sets = clone(rec.sets); changed = true; }
+        for (const [g, r] of Object.entries(ent.gyms)) { // ready for when you switch gyms
+          if (!e.byGym) e.byGym = {};
+          if (JSON.stringify(e.byGym[g]) !== r.json) { e.byGym[g] = clone(r.sets); changed = true; }
+        }
       });
     });
-    return recs;
+    return changed;
   }
-  function applyRecord(w, rec) {
-    w.sessions.forEach((x, si) => x.exercises.forEach((e) => {
-      // the same name twice in one session is usually two variations, so leave those alone
-      if (si === rec.si || e.done || key(e.name) !== rec.k) return;
-      if (!rec.gym || !x.gym || x.gym === rec.gym) { e.sets = clone(rec.sets); if (x.gym) { e.byGym = e.byGym || {}; e.byGym[x.gym] = clone(rec.sets); } }
-      else { e.byGym = e.byGym || {}; e.byGym[rec.gym] = clone(rec.sets); } // other gym: ready for when you switch
-    }));
+  const recSig = (m) => new Map([...m].map(([k, v]) => [k, JSON.stringify([v.any && [v.any.t, v.any.json], Object.entries(v.gyms).map(([g, r]) => [g, r.t, r.json])])]));
+  let carry = { id: null, hist: new Map(), sig: new Map() };
+  const CARRY_FLAG = "gymtracker.carry.v2";
+  function primeCarry() {
+    const w = latest();
+    if (!w) { carry = { id: null, hist: new Map(), sig: new Map() }; return; }
+    const hist = collectRecords(weeks.filter((x) => x !== w));
+    carry = { id: w.id, hist, sig: recSig(collectRecords([w])) };
+    // one-off catch-up for copies that went stale before carry-over existed (or after an import)
+    let done = false; try { done = localStorage.getItem(CARRY_FLAG) === w.id; } catch {}
+    if (!done) {
+      if (syncWeek(w, collectRecords([w], copyRecords(hist)))) { overrides[w.id] = w; saveLocal(); }
+      try { localStorage.setItem(CARRY_FLAG, w.id); } catch {}
+    }
   }
-  let carrySeen = { id: null, recs: new Map() };
-  function primeCarry() { const w = latest(); carrySeen = { id: w ? w.id : null, recs: w ? weekRecords(w) : new Map() }; }
   function carryAcross(w) {
     if (!w || w !== latest()) return;
-    const recs = weekRecords(w);
-    if (carrySeen.id === w.id) for (const [rk, rec] of recs) { const was = carrySeen.recs.get(rk); if (!was || was.json !== rec.json) applyRecord(w, rec); }
-    carrySeen = { id: w.id, recs };
+    if (carry.id !== w.id) primeCarry();
+    const sig = recSig(collectRecords([w])), changedKeys = new Set();
+    for (const [k, v] of sig) if (carry.sig.get(k) !== v) changedKeys.add(k);
+    carry.sig = sig;
+    if (changedKeys.size) syncWeek(w, collectRecords([w], copyRecords(carry.hist)), changedKeys);
   }
 
   function touch(week) {
@@ -984,7 +1022,7 @@
 
   // ---------- backup ----------
   const APP_VERSION = "3";
-  const BUILD = "2026-12-05.4"; // bump on every push so open apps can tell a new version exists
+  const BUILD = "2026-12-06.1"; // bump on every push so open apps can tell a new version exists
   const EXP_KEY = "gymtracker.lastExport";
   function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
   function exportBackup() {
@@ -1580,9 +1618,9 @@
       num: last && last.num != null ? last.num + 1 : 1,
       start: iso(start), tag: "",
       sessions: last ? clone(last.sessions).map((s) => ({ ...s, day: "", missed: false, note: "",
-        exercises: s.exercises.map((e) => ({ ...e, done: false, note: "", doneSeq: undefined, byGym: s.gym ? { ...(e.byGym || {}), [s.gym]: clone(e.sets) } : e.byGym })) })) : [],
+        exercises: s.exercises.map((e) => ({ ...e, done: false, note: "", doneSeq: undefined, doneAt: undefined, byGym: s.gym ? { ...(e.byGym || {}), [s.gym]: clone(e.sets) } : e.byGym })) })) : [],
     };
-    if (last) for (const rec of weekRecords(last).values()) applyRecord(w, rec);
+    syncWeek(w, collectRecords(weeks)); // every exercise starts from the last time you ticked it
     touch(w); rebuild(); go("week", { week: w.id });
   }
 
@@ -1622,7 +1660,7 @@
           const t = new Date(), mon = parseDate(w.start), diff = Math.floor((t - mon) / 864e5);
           if (diff >= 0 && diff < 7) s.day = DAYS[(t.getDay() + 6) % 7];
         }
-        if (e.done) e.doneSeq = Date.now(); else delete e.doneSeq;
+        if (e.done) { e.doneSeq = Date.now(); e.doneAt = e.doneSeq; } else { delete e.doneSeq; delete e.doneAt; }
         touch(w); render(); flip(before);
         buzz(e.done ? 15 : 6);
         if (e.done) {
